@@ -12,6 +12,7 @@ import {
   TeamOutlined,
   ReadOutlined,
   SafetyOutlined,
+  SolutionOutlined,
   IdcardOutlined,
 } from '@ant-design/icons';
 import { ROLES, type Role } from './roles';
@@ -61,6 +62,7 @@ export function getSidebarMenuItems(role?: Role | string): SidebarMenuItem[] {
       { key: '/forms', icon: <FileTextOutlined />, label: 'Mẫu Word gốc' },
       ...(BULK_FORM_IMPORT_ENABLED ? [bulkImportMenuItem] : []),
       { key: '/workflows/pending', icon: <PartitionOutlined />, label: pendingLabel(r) },
+      { key: '/workflows/assignments', icon: <SolutionOutlined />, label: 'Phân công giảng viên' },
       { key: '/notifications', icon: <BellOutlined />, label: 'Thông báo' },
       { key: '/reports', icon: <AreaChartOutlined />, label: 'Báo cáo & Thống kê' },
     ];
@@ -105,6 +107,7 @@ export function getSidebarMenuItems(role?: Role | string): SidebarMenuItem[] {
 export const ADMIN_ONLY_PATHS = [
   '/users',
   '/forms',
+  '/workflows/assignments',
   '/organization/khoa-bo-mon',
   '/organization/lop-sinh-vien',
   '/organization/giang-vien',

@@ -1,0 +1,94 @@
+.lecturer-assignment-filters .assignment-filter-select {
+  width: 220px;
+  max-width: 100%;
+}
+
+.lecturer-assignment-filters .ant-select-selection-placeholder,
+.lecturer-assignment-modal .ant-input::placeholder {
+  color: var(--app-text-muted);
+  opacity: 1;
+}
+
+.lecturer-assignment-table .ant-table {
+  font-size: 13px;
+}
+
+.lecturer-assignment-table .ant-table-thead > tr > th,
+.lecturer-assignment-table .ant-table-tbody > tr > td {
+  padding: 8px 14px;
+}
+
+.lecturer-assignment-table .ant-table-thead > tr > th::before {
+  display: none;
+}
+
+.lecturer-assignment-table .ant-table-pagination.ant-pagination {
+  align-items: center;
+  margin-bottom: 0;
+}
+
+.lecturer-assignment-table .ant-pagination-total-text {
+  margin-inline-end: auto;
+  color: var(--app-text-muted);
+  font-size: 12px;
+}
+
+.lecturer-assignment-summary {
+  background: #f8fafc;
+}
+
+html.dark .lecturer-assignment-summary {
+  background: #1a2436;
+}
+
+.lecturer-assignment-status.ant-tag {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+}
+
+.lecturer-assignment-modal .ant-modal-header {
+  margin-bottom: 14px;
+}
+
+.lecturer-assignment-modal .ant-modal-title {
+  font-size: 18px;
+}
+
+.lecturer-assignment-modal .ant-modal-footer {
+  padding-top: 12px;
+  border-top: 1px solid var(--app-border);
+}
+
+.lecturer-assignment-modal .lecturer-assignment-candidate {
+  align-items: center;
+  border: 1px solid var(--app-border);
+  margin-inline-end: 0;
+}
+
+.lecturer-assignment-modal .ant-radio-group {
+  display: flex;
+}
+
+.lecturer-assignment-modal .lecturer-assignment-candidate.ant-radio-wrapper-checked {
+  border-color: var(--app-accent);
+  background: var(--app-accent-soft);
+}
+
+.lecturer-assignment-timeline .ant-timeline-item {
+  padding-bottom: 12px;
+}
+
+.lecturer-assignment-timeline .ant-timeline-item-last {
+  padding-bottom: 0;
+}
+
+.lecturer-assignment-timeline .ant-timeline-item-last > .ant-timeline-item-content {
+  min-height: 0;
+}
+
+@media (max-width: 520px) {
+  .lecturer-assignment-filters .assignment-filter-select {
+    width: 100%;
+  }
+}

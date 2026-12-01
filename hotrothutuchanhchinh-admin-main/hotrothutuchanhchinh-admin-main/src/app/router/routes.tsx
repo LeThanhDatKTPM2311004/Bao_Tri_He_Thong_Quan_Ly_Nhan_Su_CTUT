@@ -31,6 +31,11 @@ const PendingApprovalsPage = lazy(() =>
     default: m.PendingApprovalsPage,
   })),
 );
+const LecturerAssignmentsPage = lazy(() =>
+  import('@/features/workflows/pages/LecturerAssignmentsPage').then((m) => ({
+    default: m.LecturerAssignmentsPage,
+  })),
+);
 const ProcessedApprovalsPage = lazy(() =>
   import('@/features/workflows/pages/ProcessedApprovalsPage').then((m) => ({
     default: m.ProcessedApprovalsPage,
@@ -111,6 +116,10 @@ export const router = createBrowserRouter([
       {
         path: 'workflows/pending',
         element: withSuspense(guarded('/workflows/pending', <PendingApprovalsPage />)),
+      },
+      {
+        path: 'workflows/assignments',
+        element: withSuspense(adminOnly(<LecturerAssignmentsPage />)),
       },
       {
         path: 'workflows/processed',
