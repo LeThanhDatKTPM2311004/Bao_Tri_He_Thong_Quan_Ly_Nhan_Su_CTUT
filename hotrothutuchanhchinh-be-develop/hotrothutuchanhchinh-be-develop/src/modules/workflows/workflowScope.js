@@ -4,6 +4,7 @@ import { Workflow, WorkflowInstance } from './workflow.model.js';
 import Lop from '../organization/models/lop.model.js';
 import SinhVien from '../organization/models/sinhVien.model.js';
 import User from '../users/user.model.js';
+import GiangVien from '../organization/models/giangVien.model.js';
 
 /** Vai trò duyệt toàn trường — không lọc theo khoa hồ sơ */
 const SCHOOL_WIDE_ROLES = new Set([
@@ -309,6 +310,58 @@ const assistantCanViewOfficeSubmission = async (user, file) => {
   return false;
 };
 
+const isCurrentWorkflowAssignee = async (user, file, uid) => {
+  const instance = file.workflowInstanceId
+    ? await WorkflowInstance.findById(file.workflowInstanceId)
+        .select('workflowId currentStepOrder currentStepOccurrenceId currentAssignment status')
+        .lean()
+    : await WorkflowInstance.findOne({ generatedFileId: file._id })
+        .select('workflowId currentStepOrder currentStepOccurrenceId currentAssignment status')
+        .lean();
+  if (
+    !instance ||
+    !['pending', 'in_progress', 'overdue'].includes(instance.status) ||
+    idOf(instance.currentAssignment?.userId) !== uid ||
+    !instance.currentStepOccurrenceId ||
+    idOf(instance.currentAssignment?.stepOccurrenceId) !== idOf(instance.currentStepOccurrenceId)
+  ) {
+    return false;
+  }
+
+  const assignedUser = await User.findById(uid).select('role isActive giangVienId').lean();
+  if (
+    !assignedUser ||
+    assignedUser.isActive === false ||
+    ![ROLES.LECTURER, ROLES.ACADEMIC_ADVISOR].includes(assignedUser.role)
+  ) {
+    return false;
+  }
+  const lecturer = await GiangVien.findById(instance.currentAssignment.giangVienId)
+    .select('khoaId boMonId userId isActive')
+    .lean();
+  if (
+    !lecturer ||
+    lecturer.isActive === false ||
+    idOf(lecturer.userId) !== uid ||
+    idOf(assignedUser.giangVienId) !== idOf(lecturer)
+  ) {
+    return false;
+  }
+
+  const workflow = await Workflow.findById(instance.workflowId).select('steps').lean();
+  const step = workflow?.steps?.find((item) => item.stepOrder === instance.currentStepOrder);
+  if (!step?.allowAssignment || step.action !== 'review' || step.allowSign !== false || step.requiresSignature) return false;
+  const org = await resolveSubmitterOrgContext(file);
+  if (!org.khoaId || idOf(lecturer.khoaId) !== org.khoaId) return false;
+  if (
+    [ROLES.DEPARTMENT_CHAIR, ROLES.DEPUTY_DEPARTMENT_CHAIR, ROLES.FACULTY_ASSISTANT].includes(step.role) &&
+    (!org.boMonId || idOf(lecturer.boMonId) !== org.boMonId)
+  ) {
+    return false;
+  }
+  return true;
+};
+
 /** Người nộp, hoặc cán bộ đúng phạm vi khoa/đơn vị. Giảng viên thường không xem hộ hồ sơ. */
 export const userCanViewSubmission = async (user, file) => {
   if (!user?.role || !file) return false;
@@ -318,6 +371,11 @@ export const userCanViewSubmission = async (user, file) => {
   if (user.role === ROLES.STUDENT) return false;
   if (user.role === ROLES.PHONG_ASSISTANT || user.role === ROLES.TRUNG_TAM_ASSISTANT) {
     return assistantCanViewOfficeSubmission(user, file);
+  }
+  if (user.role === ROLES.LECTURER || user.role === ROLES.ACADEMIC_ADVISOR) {
+    if (await isCurrentWorkflowAssignee(user, file, uid)) return true;
+    if (user.role === ROLES.ACADEMIC_ADVISOR) return isSubmissionInApproverScope(user, file);
+    return false;
   }
   return isSubmissionInApproverScope(user, file);
 };

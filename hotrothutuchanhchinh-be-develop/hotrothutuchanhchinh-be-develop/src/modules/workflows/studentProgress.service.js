@@ -231,7 +231,7 @@ export const buildSubmissionProgress = async (generatedFileId) => {
   const file = await GeneratedFile.findById(generatedFileId);
   if (!file) throw new NotFoundError('Không tìm thấy hồ sơ');
 
-  const instance = await workflowRepository.findInstanceByGeneratedFile(generatedFileId);
+  let instance = await workflowRepository.findInstanceByGeneratedFile(generatedFileId);
   let workflow = instance?.workflowId;
   if (!workflow && file.loaiDonId) {
     try {
@@ -242,7 +242,7 @@ export const buildSubmissionProgress = async (generatedFileId) => {
   }
 
   if (instance && workflow) {
-    await applyOverdueIfNeeded(instance, workflow);
+    instance = await applyOverdueIfNeeded(instance, workflow);
     if (instance.status === 'overdue' && file.trangThai === 'cho_duyet') {
       file.trangThai = 'tre_han';
     }
@@ -310,7 +310,7 @@ export const enrichStudentSubmissions = async (files = []) => {
         }
       }
       if (instance && workflow) {
-        await applyOverdueIfNeeded(instance, workflow);
+        instance = await applyOverdueIfNeeded(instance, workflow);
         if (instance.status === 'overdue' && file.trangThai === 'cho_duyet') {
           file.trangThai = 'tre_han';
         }

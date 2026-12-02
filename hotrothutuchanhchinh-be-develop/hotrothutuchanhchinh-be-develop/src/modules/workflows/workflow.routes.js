@@ -36,6 +36,24 @@ router.put(
 
 router.get('/forms/:formId/steps', asyncHandler(workflowController.getFormApprovalSteps));
 
+router.get('/assignments', authorize(ROLES.ADMIN), asyncHandler(workflowController.listAssignments));
+router.get('/assignments/mine', asyncHandler(workflowController.listMyAssignments));
+router.get(
+  '/:fileId/assignment/candidates',
+  authorize(ROLES.ADMIN),
+  asyncHandler(workflowController.listAssignmentCandidates),
+);
+router.put(
+  '/:fileId/assignment',
+  authorize(ROLES.ADMIN),
+  asyncHandler(workflowController.updateAssignment),
+);
+router.get(
+  '/:fileId/assignment/history',
+  authorize(ROLES.ADMIN),
+  asyncHandler(workflowController.getAssignmentHistory),
+);
+
 router.get('/pending', asyncHandler(workflowController.getPending));
 
 router.get('/processed', asyncHandler(workflowController.getProcessed));
