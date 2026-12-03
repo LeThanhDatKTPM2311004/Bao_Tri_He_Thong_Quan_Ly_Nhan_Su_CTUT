@@ -99,6 +99,7 @@ const getEligibleLecturers = async (instance, step, file, search = '') => {
   const searchFilter = buildAccentInsensitiveOrFilter(['maGV', 'fullName', 'email'], search);
   const lecturers = await GiangVien.find(searchFilter ? { ...lecturerFilter, ...searchFilter } : lecturerFilter)
     .select('maGV fullName email khoaId boMonId userId isActive')
+    .sort({ fullName: 1, maGV: 1 })
     .lean();
   if (!lecturers.length) return [];
 
