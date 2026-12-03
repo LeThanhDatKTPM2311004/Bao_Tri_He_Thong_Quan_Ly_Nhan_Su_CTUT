@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Button, Card, Cascader, Select, Space, message, InputNumber, Tag } from 'antd';
+import { Button, Card, Cascader, Checkbox, Select, Space, message, InputNumber, Tag } from 'antd';
 import type { DefaultOptionType } from 'antd/es/cascader';
 import {
   PlusOutlined,
@@ -100,7 +100,7 @@ export function WorkflowStepConfig() {
     [formOptions, requestedFormId, requestedFormType],
   );
 
-  const applyLoadedSteps = useCallback((rawSteps: WorkflowStep[], _roles: ApproverRoleOption[]) => {
+  const applyLoadedSteps = useCallback((rawSteps: WorkflowStep[]) => {
     const start = defaultStartRole();
     setSteps(withChainedFromRoles(stripStudentTargetSteps(rawSteps), start));
   }, []);
@@ -115,7 +115,7 @@ export function WorkflowStepConfig() {
 
         if (key === DEFAULT_WORKFLOW_KEY) {
           const configRes = await workflowsApi.getDefaultConfig();
-          applyLoadedSteps(configRes.data.data.steps || [], roles);
+          applyLoadedSteps(configRes.data.data.steps || []);
           setSelectedFormName('');
         } else {
           const target = formOptions.find((item) => item.formId === key);
@@ -123,7 +123,7 @@ export function WorkflowStepConfig() {
 
           const configRes = await workflowsApi.getFormConfig(target.formType, target.formId);
           const data = configRes.data.data;
-          applyLoadedSteps(data.workflow?.steps || [], roles);
+          applyLoadedSteps(data.workflow?.steps || []);
           setSelectedFormName(data.formName);
         }
       } catch (error) {
@@ -309,6 +309,12 @@ export function WorkflowStepConfig() {
     );
   };
 
+  const updateAllowAssignment = (index: number, allowAssignment: boolean) => {
+    updateSteps((prev) =>
+      prev.map((step, i) => (i === index ? { ...step, allowAssignment } : step)),
+    );
+  };
+
   const moveStep = (index: number, direction: -1 | 1) => {
     const target = index + direction;
     if (target < 0 || target >= steps.length) return;
@@ -409,7 +415,11 @@ export function WorkflowStepConfig() {
     }
     setSaving(true);
     try {
-      const payload = withChainedFromRoles(steps, defaultStartRole());
+      const payload = withChainedFromRoles(steps, defaultStartRole()).map((step): WorkflowStep =>
+        step.allowAssignment
+          ? { ...step, action: 'review', allowSign: false, requiresSignature: false }
+          : step,
+      );
       if (selectedKey === DEFAULT_WORKFLOW_KEY) {
         await workflowsApi.updateDefaultConfig(payload);
         message.success('Đã lưu quy trình mặc định');
@@ -558,6 +568,14 @@ export function WorkflowStepConfig() {
                     disabled={steps.length <= 1}
                   />
                 </Space>
+                <div className="w-full">
+                  <Checkbox
+                    checked={step.allowAssignment === true}
+                    onChange={(event) => updateAllowAssignment(index, event.target.checked)}
+                  >
+                    Cho phép phân công giảng viên (bước kiểm tra, không ký)
+                  </Checkbox>
+                </div>
               </div>
             ))}
           </Space>

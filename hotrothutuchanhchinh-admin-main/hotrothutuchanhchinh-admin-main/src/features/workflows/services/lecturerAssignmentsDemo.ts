@@ -126,7 +126,10 @@ export const lecturerAssignmentsDemo = {
       person.giangVienId !== row.assignee?.giangVienId &&
       searchable(`${person.maGV} ${person.fullName}`).includes(keyword),
     );
-    return paginate(matches, query.page, query.limit);
+    return {
+      ...paginate(matches, query.page, query.limit),
+      step: { stepOccurrenceId: row.stepOccurrenceId, version: row.version },
+    };
   },
   async history(fileId: string, signal?: AbortSignal) {
     await waitForDemo(signal);
@@ -141,7 +144,9 @@ export const lecturerAssignmentsDemo = {
     }
     if ((row.assignee?.giangVienId ?? null) === update.giangVienId) return;
     const reason = update.reason?.trim();
-    if (row.assignee && !reason) throw new Error('Vui lòng nhập lý do.');
+    if (row.assignee && (!reason || reason.length < 5 || reason.length > 500)) {
+      throw new Error('Vui lòng nhập lý do từ 5 đến 500 ký tự.');
+    }
     const assignee = lecturers[row.khoaId].find((person) => person.giangVienId === update.giangVienId) ?? null;
     if (update.giangVienId && !assignee) throw new Error('Giảng viên không thuộc phạm vi hồ sơ.');
     const event: AssignmentHistoryEvent = {

@@ -27,9 +27,11 @@ export function PendingApprovalsPage() {
   const user = useAppSelector((state) => state.auth.user);
   const isAdmin = user?.role === ROLES.ADMIN;
   const isStaffUser = isStaff(user?.role);
+  const canReceiveAssignments = user?.role === ROLES.LECTURER || user?.role === ROLES.ACADEMIC_ADVISOR;
   const [searchParams, setSearchParams] = useSearchParams();
 
   const isPhongAssistant = user?.role === ROLES.PHONG_ASSISTANT;
+  const [assignedOnly, setAssignedOnly] = useState(false);
   const pageTitle = isAdmin
     ? 'Quản lý quy trình'
     : isPhongAssistant
@@ -69,7 +71,7 @@ export function PendingApprovalsPage() {
   }, [tasks]);
 
   const filteredTasks = useMemo(() => {
-    let list = tasks;
+    let list = canReceiveAssignments && assignedOnly ? tasks.filter((task) => task.currentAssignment) : tasks;
     if (formFilter) {
       list = list.filter((t) => t.formName === formFilter);
     }
@@ -80,7 +82,7 @@ export function PendingApprovalsPage() {
         .toLowerCase()
         .includes(q),
     );
-  }, [tasks, filterQuery, formFilter]);
+  }, [tasks, canReceiveAssignments, assignedOnly, filterQuery, formFilter]);
 
   const selectedTasks = useMemo(
     () => filteredTasks.filter((t) => selectedRowKeys.includes(t.submissionId)),
@@ -330,6 +332,20 @@ export function PendingApprovalsPage() {
       {isStaffUser ? (
         <>
           <div className="flex flex-wrap gap-2 items-center">
+            {canReceiveAssignments && (
+              <Select
+                aria-label="Phạm vi hồ sơ"
+                value={assignedOnly ? 'assigned' : 'all'}
+                options={[
+                  { value: 'all', label: 'Tất cả hồ sơ chờ xử lý' },
+                  { value: 'assigned', label: 'Việc được giao' },
+                ]}
+                onChange={(value) => {
+                  setAssignedOnly(value === 'assigned');
+                  setSelectedRowKeys([]);
+                }}
+              />
+            )}
             <Select
               allowClear
               placeholder="Lọc theo loại đơn"

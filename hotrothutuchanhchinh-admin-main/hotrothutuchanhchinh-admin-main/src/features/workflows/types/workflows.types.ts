@@ -16,6 +16,7 @@ export interface WorkflowStep {
   allowReturn?: boolean;
   allowSign?: boolean;
   requiresSignature?: boolean;
+  allowAssignment?: boolean;
   returnTo?: 'student' | 'previous';
   /** Số ngày tối đa từ fromRole → role (không bắt buộc) */
   deadlineDays?: number | null;
@@ -76,6 +77,7 @@ export interface PendingTask {
   currentStep: string;
   currentStepRole?: string;
   currentStepAction?: 'review' | 'approve' | 'sign' | 'forward';
+  currentAssignment?: { userId: string; assignedAt: string | null } | null;
   requiresSignature?: boolean;
   allowSign?: boolean;
   allowReject?: boolean;

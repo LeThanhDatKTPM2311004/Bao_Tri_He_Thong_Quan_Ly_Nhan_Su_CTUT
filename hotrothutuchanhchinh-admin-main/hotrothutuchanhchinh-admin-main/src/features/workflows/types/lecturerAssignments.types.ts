@@ -5,20 +5,24 @@ export interface AssignmentLecturer {
   giangVienId: string;
   maGV: string;
   fullName: string;
-  boMonName: string;
+  boMonName?: string;
+  email?: string;
 }
 
-export interface LecturerAssignment {
+export interface AssignmentStepVersion {
+  stepOccurrenceId: string;
+  version: number;
+}
+
+export interface LecturerAssignment extends AssignmentStepVersion {
   fileId: string;
   submissionCode: string;
-  formId: string;
+  formId?: string;
   formName: string;
   khoaId: string;
   stepName: string;
   deadlineAt: string | null;
   assignee: AssignmentLecturer | null;
-  stepOccurrenceId: string;
-  version: number;
   allowedActions: AssignmentAction[];
 }
 
@@ -26,8 +30,8 @@ export interface AssignmentHistoryEvent {
   id: string;
   action: AssignmentAction;
   actorName: string;
-  previousAssignee: AssignmentLecturer | null;
-  nextAssignee: AssignmentLecturer | null;
+  previousAssignee: { fullName: string } | null;
+  nextAssignee: { fullName: string } | null;
   createdAt: string;
   reason?: string;
 }
@@ -54,9 +58,7 @@ export interface AssignmentCandidateQuery {
   limit: number;
 }
 
-export interface AssignmentUpdate {
+export interface AssignmentUpdate extends AssignmentStepVersion {
   giangVienId: string | null;
-  stepOccurrenceId: string;
-  version: number;
   reason?: string;
 }

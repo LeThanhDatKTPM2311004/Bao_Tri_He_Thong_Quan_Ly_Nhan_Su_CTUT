@@ -61,9 +61,9 @@ export function LecturerAssignmentModal({ assignment, onClose, onSaved, onReload
   const debouncedSearch = useDebounce(search.trim(), 300);
   const [candidatePage, setCandidatePage] = useState(1);
   const [selectedLecturer, setSelectedLecturer] = useState<AssignmentLecturer>();
-  const [candidates, setCandidates] = useState<PaginatedResponse<AssignmentLecturer>>();
+  const [candidates, setCandidates] = useState<Pick<PaginatedResponse<AssignmentLecturer>, 'data' | 'meta'>>();
   const [candidatesLoading, setCandidatesLoading] = useState(true);
-  const [candidateError, setCandidateError] = useState(false);
+  const [candidateError, setCandidateError] = useState('');
   const [candidateRetry, setCandidateRetry] = useState(0);
   const [history, setHistory] = useState<AssignmentHistoryEvent[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
@@ -74,7 +74,7 @@ export function LecturerAssignmentModal({ assignment, onClose, onSaved, onReload
   const [reasonInvalid, setReasonInvalid] = useState(false);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
-  const { fileId, assignee } = assignment;
+  const { fileId, assignee, stepOccurrenceId, version } = assignment;
   const canChoose = assignment.allowedActions.includes(assignee ? 'reassign' : 'assign');
   const canRevoke = Boolean(assignee) && assignment.allowedActions.includes('revoke');
   const searching = candidatesLoading || search.trim() !== debouncedSearch;
@@ -83,20 +83,25 @@ export function LecturerAssignmentModal({ assignment, onClose, onSaved, onReload
     if (!canChoose) return;
     const request = new AbortController();
     setCandidatesLoading(true);
-    setCandidateError(false);
+    setCandidateError('');
     void lecturerAssignmentsApi.candidates(fileId, {
       search: debouncedSearch, page: candidatePage, limit: CANDIDATES_PER_PAGE,
     }, request.signal).then((response) => {
-      if (!request.signal.aborted) setCandidates(response);
+      if (request.signal.aborted) return;
+      if (response.step.stepOccurrenceId !== stepOccurrenceId || response.step.version !== version) {
+        setMode('conflict');
+        return;
+      }
+      setCandidates(response);
     }).catch((error: unknown) => {
       if (request.signal.aborted) return;
       if (isAssignmentConflict(error)) setMode('conflict');
-      else setCandidateError(true);
+      else setCandidateError(getApiErrorMessage(error, 'Không thể tải danh sách giảng viên.'));
     }).finally(() => {
       if (!request.signal.aborted) setCandidatesLoading(false);
     });
     return () => request.abort();
-  }, [fileId, canChoose, debouncedSearch, candidatePage, candidateRetry]);
+  }, [fileId, stepOccurrenceId, version, canChoose, debouncedSearch, candidatePage, candidateRetry]);
 
   useEffect(() => {
     const request = new AbortController();
@@ -114,10 +119,11 @@ export function LecturerAssignmentModal({ assignment, onClose, onSaved, onReload
 
   const submit = async (action: AssignmentAction) => {
     if (busy || !assignment.allowedActions.includes(action)) return;
+    if (action !== 'revoke' && (searching || candidateError)) return;
     const giangVienId = action === 'revoke' ? null : selectedLecturer?.giangVienId;
     if (giangVienId === undefined) return;
     const cleanReason = (action === 'revoke' ? revokeReason : reason).trim();
-    if (action !== 'assign' && !cleanReason) {
+    if (action !== 'assign' && (cleanReason.length < 5 || cleanReason.length > 500)) {
       setReasonInvalid(true);
       return;
     }
@@ -126,8 +132,8 @@ export function LecturerAssignmentModal({ assignment, onClose, onSaved, onReload
     try {
       await lecturerAssignmentsApi.save(fileId, {
         giangVienId,
-        stepOccurrenceId: assignment.stepOccurrenceId,
-        version: assignment.version,
+        stepOccurrenceId,
+        version,
         ...(action !== 'assign' && { reason: cleanReason }),
       });
       onSaved(action);
@@ -173,6 +179,7 @@ export function LecturerAssignmentModal({ assignment, onClose, onSaved, onReload
         id="assignment-reason"
         value={revoke ? revokeReason : reason}
         rows={revoke ? 3 : 2}
+        maxLength={500}
         disabled={busy}
         status={reasonInvalid ? 'error' : undefined}
         aria-required="true"
@@ -182,12 +189,12 @@ export function LecturerAssignmentModal({ assignment, onClose, onSaved, onReload
         onChange={(event) => {
           if (revoke) setRevokeReason(event.target.value);
           else setReason(event.target.value);
-          if (event.target.value.trim()) setReasonInvalid(false);
+          if (event.target.value.trim().length >= 5) setReasonInvalid(false);
         }}
       />
       <p id="assignment-reason-hint" role={reasonInvalid ? 'alert' : undefined}
         className={`mb-0 mt-1.5 text-xs ${reasonInvalid ? 'text-red-600' : 'text-[var(--app-text-muted)]'}`}>
-        {reasonInvalid ? 'Vui lòng nhập lý do.' : 'Bắt buộc khi đổi người hoặc thu hồi phân công.'}
+        {reasonInvalid ? 'Vui lòng nhập lý do từ 5 đến 500 ký tự.' : 'Nhập từ 5 đến 500 ký tự.'}
       </p>
     </div>
   );
@@ -213,7 +220,7 @@ export function LecturerAssignmentModal({ assignment, onClose, onSaved, onReload
       )}
       <Button onClick={onClose} disabled={busy}>{canChoose || canRevoke ? 'Hủy' : 'Đóng'}</Button>
       {canChoose && (
-        <Button type="primary" loading={busy} disabled={!selectedLecturer}
+        <Button type="primary" loading={busy} disabled={!selectedLecturer || searching || Boolean(candidateError)}
           onClick={() => void submit(assignee ? 'reassign' : 'assign')}>
           {assignee ? 'Lưu thay đổi' : 'Giao hồ sơ'}
         </Button>
@@ -307,7 +314,7 @@ export function LecturerAssignmentModal({ assignment, onClose, onSaved, onReload
               ) : candidateError ? (
                 <Alert
                   className="mt-3" type="error" showIcon message="Không tải được danh sách"
-                  description="Kiểm tra kết nối rồi thử lại."
+                  description={candidateError}
                   action={<Button size="small" onClick={() => setCandidateRetry((value) => value + 1)}>Thử lại</Button>}
                 />
               ) : candidates?.data.length ? (
@@ -325,7 +332,9 @@ export function LecturerAssignmentModal({ assignment, onClose, onSaved, onReload
                         className="lecturer-assignment-candidate m-0 rounded-lg border border-[var(--app-border)] px-3 py-1.5"
                       >
                         <span className="block text-[13px] font-semibold">{person.fullName}</span>
-                        <span className="block text-xs text-[var(--app-text-muted)]">{person.maGV} · {person.boMonName}</span>
+                        <span className="block text-xs text-[var(--app-text-muted)]">
+                          {[person.maGV, person.boMonName || person.email].filter(Boolean).join(' · ')}
+                        </span>
                       </Radio>
                     ))}
                   </Radio.Group>

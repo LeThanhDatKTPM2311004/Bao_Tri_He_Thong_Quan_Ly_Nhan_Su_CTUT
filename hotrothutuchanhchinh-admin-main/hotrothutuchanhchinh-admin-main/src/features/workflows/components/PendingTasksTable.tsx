@@ -113,10 +113,11 @@ export function PendingTasksTable({
       key: 'currentStep',
       width: 180,
       ellipsis: true,
-      render: (step: string) => (
-        <Tag color="processing" title={step}>
-          {step}
-        </Tag>
+      render: (step: string, task: PendingTask) => (
+        <>
+          <Tag color="processing" title={step}>{step}</Tag>
+          {task.currentAssignment && <Tag color="blue">Được giao</Tag>}
+        </>
       ),
     },
     {
