@@ -27,6 +27,12 @@ export class ForbiddenError extends AppError {
   }
 }
 
+export class ConflictError extends AppError {
+  constructor(message = 'Dữ liệu đã thay đổi. Vui lòng tải lại hồ sơ rồi thử lại.') {
+    super(message, 409, 'CONFLICT');
+  }
+}
+
 export class NotFoundError extends AppError {
   constructor(message = 'Resource not found') {
     super(message, 404, 'NOT_FOUND');

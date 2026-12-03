@@ -17,7 +17,23 @@ export const applyOverdueIfNeeded = async (instance, workflow) => {
 
   if (instance.status !== 'overdue') {
     instance.status = 'overdue';
-    await instance.save();
+    try {
+      await instance.save();
+    } catch (error) {
+      if (error?.name !== 'VersionError' && error?.code !== 112) throw error;
+      instance = await WorkflowInstance.findById(instance._id).populate('generatedFileId');
+      if (!instance || !['in_progress', 'overdue'].includes(instance.status)) return instance;
+      if (instance.status === 'in_progress') {
+        instance.status = 'overdue';
+        try {
+          await instance.save();
+        } catch (retryError) {
+          if (retryError?.name !== 'VersionError' && retryError?.code !== 112) throw retryError;
+          instance = await WorkflowInstance.findById(instance._id).populate('generatedFileId');
+          if (instance?.status !== 'overdue') return instance;
+        }
+      }
+    }
   }
 
   const fileId = instance.generatedFileId?._id || instance.generatedFileId;
@@ -61,8 +77,8 @@ export const scanAndMarkOverdueWorkflows = async () => {
     const workflow = instance.workflowId;
     if (!workflow) continue;
     const before = instance.status;
-    await applyOverdueIfNeeded(instance, workflow);
-    if (before !== 'overdue' && instance.status === 'overdue') marked += 1;
+    const updated = await applyOverdueIfNeeded(instance, workflow);
+    if (before !== 'overdue' && updated?.status === 'overdue') marked += 1;
   }
   return { checked: instances.length, marked };
 };

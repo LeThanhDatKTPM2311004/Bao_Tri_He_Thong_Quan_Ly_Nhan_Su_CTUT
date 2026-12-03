@@ -2,6 +2,12 @@ import * as workflowRepository from './workflow.repository.js';
 import GeneratedFile from '../convertFileAndSubmit/GeneratedFile.model.js';
 import User from '../users/user.model.js';
 import {
+  assertAssignedUserCanHandle,
+  getStepOccurrenceId,
+  isEligibleAssignedUser,
+} from './workflowAssignment.service.js';
+import mongoose from 'mongoose';
+import {
   getCurrentStepDef,
   getNextStep,
   normalizeDeadlineDays,
@@ -16,7 +22,7 @@ import {
   userCanHandleWorkflowStep,
 } from './workflowScope.js';
 import { ensureStudentUserLinked } from '../users/studentProfile.service.js';
-import { NotFoundError, ForbiddenError, ValidationError } from '../../shared/errors/AppError.js';
+import { NotFoundError, ForbiddenError, ValidationError, ConflictError } from '../../shared/errors/AppError.js';
 import {
   WORKFLOW_APPROVER_ROLES,
   DEFAULT_WORKFLOW_STEPS,
@@ -26,6 +32,7 @@ import * as workflowEmail from './workflowEmail.service.js';
 import { applyOverdueIfNeeded } from './workflowOverdue.service.js';
 import { ROLES, ROLE_LABELS, isAssistantRole } from '../../config/roles.js';
 import { writeAuditLog } from '../auditLogs/auditLog.service.js';
+import { userCanViewSubmission } from './workflowScope.js';
 
 const STAFF_SCOPE_SELECT =
   'email fullName role khoaId boMonId lopId giangVienId studentId sinhVienId isActive department faculty';
@@ -40,6 +47,34 @@ const LEADER_OVERVIEW_ROLES = new Set([
 ]);
 
 const ASSISTANT_DUE_SOON_MS = 2 * 24 * 60 * 60 * 1000;
+
+const clearCurrentAssignment = (instance) => {
+  instance.currentAssignment = {
+    stepOccurrenceId: null,
+    userId: null,
+    giangVienId: null,
+    assignedBy: null,
+    assignedAt: null,
+  };
+};
+
+const enterWorkflowStep = (instance, stepOrder) => {
+  instance.currentStepOrder = stepOrder;
+  instance.currentStepOccurrenceId = new mongoose.Types.ObjectId();
+  instance.assignmentVersion = 0;
+  clearCurrentAssignment(instance);
+};
+
+const saveWorkflowInstance = async (instance) => {
+  try {
+    return await instance.save();
+  } catch (error) {
+    if (error?.name === 'VersionError' || error?.code === 112) {
+      throw new ConflictError('Hồ sơ vừa được cập nhật bởi người khác. Tải lại hồ sơ rồi thử lại.');
+    }
+    throw error;
+  }
+};
 
 export const isLeaderOverviewRole = (role) => LEADER_OVERVIEW_ROLES.has(role);
 export { isAssistantOverviewRole, isAssistantRole };
@@ -172,6 +207,11 @@ const normalizeSteps = (steps) => {
       allowReturn: step.allowReturn !== false,
       allowSign: step.allowSign !== false,
       requiresSignature: step.requiresSignature === true,
+      allowAssignment:
+        step.allowAssignment === true &&
+        (step.action || 'approve') === 'review' &&
+        step.allowSign === false &&
+        step.requiresSignature !== true,
       returnTo: step.returnTo === 'previous' ? 'previous' : 'student',
       deadlineDays,
     };
@@ -269,12 +309,16 @@ const assertCanHandle = async (workflow, instance, userLike) => {
     throw new ForbiddenError('Hồ sơ đã hoàn tất, không thể xử lý tiếp');
   }
 
-  if (!(await userCanHandleWorkflowStep(user, currentStep, file))) {
-    throw new ForbiddenError('Bạn không có quyền xử lý bước này trong quy trình');
-  }
+  if (instance.currentAssignment?.userId) {
+    await assertAssignedUserCanHandle(user, instance, currentStep, file);
+  } else {
+    if (!(await userCanHandleWorkflowStep(user, currentStep, file))) {
+      throw new ForbiddenError('Bạn không có quyền xử lý bước này trong quy trình');
+    }
 
-  if (!(await isSubmissionInApproverScope(user, file, currentStep))) {
-    throw new ForbiddenError('Hồ sơ này không thuộc phạm vi khoa/bộ môn/đơn vị của bạn');
+    if (!(await isSubmissionInApproverScope(user, file, currentStep))) {
+      throw new ForbiddenError('Hồ sơ này không thuộc phạm vi khoa/bộ môn/đơn vị của bạn');
+    }
   }
 
   return currentStep;
@@ -307,6 +351,7 @@ export const startWorkflowForGeneratedFile = async (generatedFileId, userId, opt
     status: 'in_progress',
     startedAt: now,
     currentStepEnteredAt: now,
+    currentStepOccurrenceId: new mongoose.Types.ObjectId(),
   });
 
   await workflowRepository.updateGeneratedFileStatus(generatedFileId, 'cho_duyet', {
@@ -357,7 +402,7 @@ export const resumeReturnedSubmission = async (generatedFileId, userId) => {
   }
 
   const now = new Date();
-  instance.currentStepOrder = 1;
+  enterWorkflowStep(instance, 1);
   instance.status = 'in_progress';
   instance.currentStepEnteredAt = now;
   instance.completedAt = null;
@@ -370,7 +415,7 @@ export const resumeReturnedSubmission = async (generatedFileId, userId) => {
     comment: 'Sinh viên gửi lại hồ sơ sau khi được trả về',
     handledAt: now,
   });
-  await instance.save();
+  await saveWorkflowInstance(instance);
 
   await workflowRepository.updateGeneratedFileStatus(generatedFileId, 'cho_duyet', {
     submittedBy: userId,
@@ -434,6 +479,15 @@ const mapInstanceToTask = (instance, workflow) => {
       currentStepAction: currentStep?.action || 'approve',
       requiresSignature: currentStep?.requiresSignature === true,
       allowSign: currentStep?.allowSign !== false,
+      allowAssignment: currentStep?.allowAssignment === true,
+      stepOccurrenceId: getStepOccurrenceId(instance),
+      assignmentVersion: instance.assignmentVersion || 0,
+      currentAssignment: instance.currentAssignment?.userId
+        ? {
+            userId: String(instance.currentAssignment.userId),
+            assignedAt: instance.currentAssignment.assignedAt,
+          }
+        : null,
       allowReject: currentStep?.allowReject !== false,
       allowReturn: currentStep?.allowReturn !== false,
       returnTo: currentStep?.returnTo === 'previous' ? 'previous' : 'student',
@@ -457,18 +511,23 @@ export const getPendingTasks = async (userLike) => {
   const instances = await workflowRepository.findActiveInstances();
   const tasks = [];
 
-  for (const instance of instances) {
+  for (let instance of instances) {
     const workflow = instance.workflowId || (await workflowRepository.findWorkflowById(instance.workflowId));
     if (!workflow) continue;
 
-    await applyOverdueIfNeeded(instance, workflow);
+    instance = await applyOverdueIfNeeded(instance, workflow);
+    if (!instance) continue;
 
     const currentStep = getCurrentStepDef(workflow, instance.currentStepOrder);
     if (!currentStep) continue;
 
     const file = instance.generatedFileId;
-    if (!(await userCanHandleWorkflowStep(user, currentStep, file))) continue;
-    if (!(await isSubmissionInApproverScope(user, file, currentStep))) continue;
+    if (instance.currentAssignment?.userId) {
+      if (!(await isEligibleAssignedUser(user, instance, currentStep, file))) continue;
+    } else {
+      if (!(await userCanHandleWorkflowStep(user, currentStep, file))) continue;
+      if (!(await isSubmissionInApproverScope(user, file, currentStep))) continue;
+    }
 
     const task = mapInstanceToTask(instance, workflow);
     if (task) tasks.push(task);
@@ -489,18 +548,20 @@ export const getScopedOverviewForLeader = async (userLike) => {
   const instances = await workflowRepository.findLeaderOverviewInstances();
   const items = [];
 
-  for (const instance of instances) {
+  for (let instance of instances) {
     const workflow = instance.workflowId || (await workflowRepository.findWorkflowById(instance.workflowId));
     if (!workflow) continue;
 
-    const file = instance.generatedFileId;
+    let file = instance.generatedFileId;
     if (!file) continue;
 
     // Chỉ đơn thuộc đúng khoa / bộ môn của lãnh đạo
     if (!(await isSubmissionInApproverScope(user, file))) continue;
 
     if (instance.status !== 'cancelled') {
-      await applyOverdueIfNeeded(instance, workflow);
+      instance = await applyOverdueIfNeeded(instance, workflow);
+      if (!instance) continue;
+      file = instance.generatedFileId || file;
     }
 
     const currentStep = getCurrentStepDef(workflow, instance.currentStepOrder);
@@ -565,16 +626,18 @@ export const getAssistantMonitor = async (userLike, filter = 'all') => {
   const items = [];
   const now = Date.now();
 
-  for (const instance of instances) {
+  for (let instance of instances) {
     const workflow = instance.workflowId || (await workflowRepository.findWorkflowById(instance.workflowId));
     if (!workflow) continue;
-    const file = instance.generatedFileId;
+    let file = instance.generatedFileId;
     if (!file) continue;
 
     if (!(await isSubmissionInAssistantUnitScope(user, file, workflow))) continue;
 
     if (['pending', 'in_progress', 'overdue'].includes(instance.status)) {
-      await applyOverdueIfNeeded(instance, workflow);
+      instance = await applyOverdueIfNeeded(instance, workflow);
+      if (!instance) continue;
+      file = instance.generatedFileId || file;
     }
 
     const currentStep = getCurrentStepDef(workflow, instance.currentStepOrder);
@@ -1051,10 +1114,10 @@ export const approve = async (
 
   if (nextStep) {
     const enteredAt = new Date();
-    instance.currentStepOrder = nextStep.stepOrder;
+    enterWorkflowStep(instance, nextStep.stepOrder);
     instance.currentStepEnteredAt = enteredAt;
     instance.status = 'in_progress';
-    await instance.save();
+    await saveWorkflowInstance(instance);
 
     if (instance.generatedFileId) {
       await workflowRepository.updateGeneratedFileStatus(instance.generatedFileId, 'cho_duyet', {
@@ -1074,7 +1137,9 @@ export const approve = async (
   } else {
     instance.status = 'completed';
     instance.completedAt = new Date();
-    await instance.save();
+    clearCurrentAssignment(instance);
+    instance.currentStepOccurrenceId = null;
+    await saveWorkflowInstance(instance);
 
     if (instance.generatedFileId) {
       await workflowRepository.updateGeneratedFileStatus(instance.generatedFileId, 'da_duyet', {
@@ -1126,6 +1191,8 @@ export const reject = async (fileOrSubmissionId, user, { comment } = {}, auditCo
   }
 
   instance.status = 'rejected';
+  clearCurrentAssignment(instance);
+  instance.currentStepOccurrenceId = null;
   instance.steps.push({
     stepOrder: instance.currentStepOrder,
     stepName: currentStep.stepName,
@@ -1136,7 +1203,7 @@ export const reject = async (fileOrSubmissionId, user, { comment } = {}, auditCo
     handledAt: new Date(),
   });
 
-  await instance.save();
+  await saveWorkflowInstance(instance);
 
   if (instance.generatedFileId) {
     await workflowRepository.updateGeneratedFileStatus(instance.generatedFileId, 'tu_choi');
@@ -1194,10 +1261,10 @@ export const returnToStudent = async (fileOrSubmissionId, user, { comment } = {}
   });
 
   if (previousStep) {
-    instance.currentStepOrder = previousStep.stepOrder;
+    enterWorkflowStep(instance, previousStep.stepOrder);
     instance.currentStepEnteredAt = new Date();
     instance.status = 'in_progress';
-    await instance.save();
+    await saveWorkflowInstance(instance);
 
     if (instance.generatedFileId) {
       await workflowRepository.updateGeneratedFileStatus(instance.generatedFileId, 'cho_duyet', {
@@ -1215,7 +1282,9 @@ export const returnToStudent = async (fileOrSubmissionId, user, { comment } = {}
   } else {
     instance.currentStepOrder = 0;
     instance.status = 'pending';
-    await instance.save();
+    clearCurrentAssignment(instance);
+    instance.currentStepOccurrenceId = null;
+    await saveWorkflowInstance(instance);
 
     if (instance.generatedFileId) {
       await workflowRepository.updateGeneratedFileStatus(instance.generatedFileId, 'nhap', {
@@ -1309,6 +1378,8 @@ export const cancelByStudent = async (fileOrSubmissionId, user, { reason, ipAddr
     const currentStep = getCurrentStepDef(workflow, instance.currentStepOrder);
 
     instance.status = 'cancelled';
+    clearCurrentAssignment(instance);
+    instance.currentStepOccurrenceId = null;
     instance.steps.push({
       stepOrder: instance.currentStepOrder || 0,
       stepName: 'Sinh viên',
@@ -1318,7 +1389,7 @@ export const cancelByStudent = async (fileOrSubmissionId, user, { reason, ipAddr
       comment: cancelReason,
       handledAt: new Date(),
     });
-    await instance.save();
+    await saveWorkflowInstance(instance);
 
     const Signature = (await import('../signatures/signature.model.js')).default;
     await Signature.updateMany(
@@ -1366,8 +1437,13 @@ export const cancelByStudent = async (fileOrSubmissionId, user, { reason, ipAddr
   };
 };
 
-export const getHistory = async (fileOrSubmissionId) => {
+export const getHistory = async (fileOrSubmissionId, userLike) => {
   const instance = await resolveInstance(fileOrSubmissionId);
+  const file = instance.generatedFileId;
+  const user = await loadStaffUser(userLike);
+  if (!user || !(await userCanViewSubmission(user, file))) {
+    throw new ForbiddenError('Bạn không có quyền xem lịch sử xử lý hồ sơ này.');
+  }
   return instance.steps;
 };
 

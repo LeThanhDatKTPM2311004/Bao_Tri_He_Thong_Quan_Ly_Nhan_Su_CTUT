@@ -2,6 +2,7 @@ import * as workflowService from './workflow.service.js';
 
 import { successResponse } from '../../shared/utils/apiResponse.js';
 import { auditContextFromReq } from '../auditLogs/auditLog.service.js';
+import * as assignmentService from './workflowAssignment.service.js';
 
 export const getDefaultConfig = async (_req, res) => {
   const workflow = await workflowService.getDefaultWorkflow();
@@ -104,6 +105,36 @@ export const returnToStudent = async (req, res) => {
 };
 
 export const getHistory = async (req, res) => {
-  const history = await workflowService.getHistory(req.params.fileId);
+  const history = await workflowService.getHistory(req.params.fileId, req.user);
   return successResponse(res, history);
 };
+
+export const listAssignments = async (req, res) =>
+  successResponse(res, await assignmentService.listAssignments(req.user, req.query));
+
+export const listMyAssignments = async (req, res) =>
+  successResponse(res, await assignmentService.listMyAssignments(req.user, req.query));
+
+export const listAssignmentCandidates = async (req, res) =>
+  successResponse(
+    res,
+    await assignmentService.listAssignmentCandidates(req.params.fileId, req.user, req.query),
+  );
+
+export const updateAssignment = async (req, res) =>
+  successResponse(
+    res,
+    await assignmentService.updateAssignment(
+      req.params.fileId,
+      req.user,
+      req.body,
+      auditContextFromReq(req),
+    ),
+    'Cập nhật phân công thành công',
+  );
+
+export const getAssignmentHistory = async (req, res) =>
+  successResponse(
+    res,
+    await assignmentService.getAssignmentHistory(req.params.fileId, req.user),
+  );
