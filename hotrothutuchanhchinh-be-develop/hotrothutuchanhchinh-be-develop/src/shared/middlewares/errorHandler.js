@@ -2,6 +2,9 @@ import { AppError } from '../errors/AppError.js';
 import { errorResponse } from '../utils/apiResponse.js';
 
 export const errorHandler = (err, _req, res, _next) => {
+  if (err.name === 'VersionError' || err.name === 'DocumentNotFoundError') {
+    return errorResponse(res, 'Hồ sơ đã thay đổi. Vui lòng tải lại trước khi tiếp tục.', 409, 'CONFLICT');
+  }
   if (err instanceof AppError) {
     return errorResponse(res, err.message, err.statusCode, err.code, err.details || []);
   }

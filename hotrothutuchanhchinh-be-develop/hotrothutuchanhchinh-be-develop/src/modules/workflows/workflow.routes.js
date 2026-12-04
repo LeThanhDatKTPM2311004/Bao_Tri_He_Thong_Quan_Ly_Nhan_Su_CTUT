@@ -1,6 +1,10 @@
 import { Router } from 'express';
 
 import * as workflowController from './workflow.controller.js';
+import * as assignmentService from './assignment.service.js';
+import { getAssignedTasks } from './workflow.service.js';
+import { successResponse } from '../../shared/utils/apiResponse.js';
+import { auditContextFromReq } from '../auditLogs/auditLog.service.js';
 
 import { authenticate } from '../../shared/middlewares/authenticate.js';
 
@@ -13,6 +17,17 @@ import { ROLES } from '../../config/roles.js';
 const router = Router();
 
 router.use(authenticate);
+
+router.get('/assignments/mine', asyncHandler(async (req, res) =>
+  successResponse(res, await getAssignedTasks(req.user, req.query))));
+router.get('/assignments', asyncHandler(async (req, res) =>
+  successResponse(res, await assignmentService.listAssignments(req.user, req.query))));
+router.get('/:fileId/assignment/candidates', asyncHandler(async (req, res) =>
+  successResponse(res, await assignmentService.listCandidates(req.user, req.params.fileId, req.query))));
+router.put('/:fileId/assignment', asyncHandler(async (req, res) =>
+  successResponse(res, await assignmentService.saveAssignment(req.user, req.params.fileId, req.body, auditContextFromReq(req)))));
+router.get('/:fileId/assignment/history', asyncHandler(async (req, res) =>
+  successResponse(res, await assignmentService.getAssignmentHistory(req.user, req.params.fileId))));
 
 router.get('/config/default', asyncHandler(workflowController.getDefaultConfig));
 

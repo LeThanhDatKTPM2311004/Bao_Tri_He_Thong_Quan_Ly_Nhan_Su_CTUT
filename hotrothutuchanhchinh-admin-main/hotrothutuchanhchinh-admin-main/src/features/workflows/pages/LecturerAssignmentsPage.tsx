@@ -9,6 +9,7 @@ import { usePagination } from '@/shared/hooks/usePagination';
 import type { PaginatedResponse } from '@/shared/types/api.types';
 import { formatDate } from '@/shared/utils/formatDate';
 import { getApiErrorMessage } from '@/shared/utils/getApiErrorMessage';
+import { useLiveRefresh } from '@/shared/hooks/useLiveRefresh';
 import { LecturerAssignmentModal } from '../components/LecturerAssignmentModal';
 import { LecturerAssignmentStatus } from '../components/LecturerAssignmentStatus';
 import { isAssignmentsDemo, lecturerAssignmentsApi } from '../services/lecturerAssignmentsApi';
@@ -83,6 +84,7 @@ export function LecturerAssignmentsPage() {
   };
 
   const retry = () => setListRetry((value) => value + 1);
+  useLiveRefresh(() => { if (!selected) retry(); });
 
   const reloadSelected = async (fileId: string) => {
     const response = await fetchList();

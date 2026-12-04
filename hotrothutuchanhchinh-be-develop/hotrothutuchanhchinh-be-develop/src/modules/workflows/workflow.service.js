@@ -26,6 +26,10 @@ import * as workflowEmail from './workflowEmail.service.js';
 import { applyOverdueIfNeeded } from './workflowOverdue.service.js';
 import { ROLES, ROLE_LABELS, isAssistantRole } from '../../config/roles.js';
 import { writeAuditLog } from '../auditLogs/auditLog.service.js';
+import { WorkflowInstance } from './workflow.model.js';
+import { ACTIVE_ASSIGNMENT_STATUSES, assignmentStepState, assertAssignmentStepVersion, getAssignmentAccess, isAssignableStep } from './assignmentAccess.js';
+import { assertCanViewSubmission } from './submissionAccess.js';
+import { parsePagination, buildPaginationMeta } from '../../shared/utils/pagination.js';
 
 const STAFF_SCOPE_SELECT =
   'email fullName role khoaId boMonId lopId giangVienId studentId sinhVienId isActive department faculty';
@@ -160,6 +164,9 @@ const normalizeSteps = (steps) => {
     }
     const label = WORKFLOW_APPROVER_ROLES.find((r) => r.value === step.role)?.label;
     const deadlineDays = normalizeDeadlineDays(step.deadlineDays);
+    if (step.allowAssignment && (step.action !== 'review' || step.allowSign !== false || step.requiresSignature === true)) {
+      throw new ValidationError('Chỉ cho phép phân công bước kiểm tra hồ sơ không ký và không yêu cầu chữ ký');
+    }
     return {
       stepOrder: index + 1,
       stepName: buildStepName(step, label, assigneeDepartment),
@@ -172,6 +179,7 @@ const normalizeSteps = (steps) => {
       allowReturn: step.allowReturn !== false,
       allowSign: step.allowSign !== false,
       requiresSignature: step.requiresSignature === true,
+      allowAssignment: step.allowAssignment === true,
       returnTo: step.returnTo === 'previous' ? 'previous' : 'student',
       deadlineDays,
     };
@@ -206,9 +214,19 @@ export const getDefaultWorkflow = async () => {
   return workflow;
 };
 
+const assertAssignmentConfigChange = async (workflow, steps) => {
+  const assigned = await WorkflowInstance.find({ workflowId: workflow._id,
+    'currentAssignment.userId': { $ne: null }, status: { $in: ACTIVE_ASSIGNMENT_STATUSES } }).select('currentStepOrder');
+  if (assigned.some(instance => !isAssignableStep(getCurrentStepDef({ steps }, instance.currentStepOrder)))) {
+    throw new ValidationError('Thu hồi các phân công đang hoạt động trước khi tắt hoặc đổi bước kiểm tra');
+  }
+};
+
 export const updateDefaultWorkflow = async (steps) => {
   const workflow = await getDefaultWorkflow();
-  workflow.steps = normalizeSteps(steps);
+  const normalized = normalizeSteps(steps);
+  await assertAssignmentConfigChange(workflow, normalized);
+  workflow.steps = normalized;
   await workflow.save();
   return workflow;
 };
@@ -232,7 +250,7 @@ export const resolveWorkflowForLoaiDon = async (loaiDonId) => {
   );
 };
 
-const assertCanHandle = async (workflow, instance, userLike) => {
+const assertCanHandle = async (workflow, instance, userLike, payload = {}) => {
   if (instance.status === 'cancelled') {
     throw new ForbiddenError('Hồ sơ đã được sinh viên hủy, không thể xử lý tiếp');
   }
@@ -252,6 +270,9 @@ const assertCanHandle = async (workflow, instance, userLike) => {
   if (!currentStep) {
     throw new ValidationError('Không xác định được bước quy trình hiện tại');
   }
+  if (isAssignableStep(currentStep) || payload.stepOccurrenceId !== undefined || payload.version !== undefined) {
+    assertAssignmentStepVersion(instance, payload);
+  }
 
   let file = instance.generatedFileId;
   if (!file || typeof file !== 'object' || !file.submittedBy || typeof file.submittedBy !== 'object') {
@@ -269,11 +290,11 @@ const assertCanHandle = async (workflow, instance, userLike) => {
     throw new ForbiddenError('Hồ sơ đã hoàn tất, không thể xử lý tiếp');
   }
 
-  if (!(await userCanHandleWorkflowStep(user, currentStep, file))) {
+  if (!(await userCanHandleWorkflowStep(user, currentStep, file, instance))) {
     throw new ForbiddenError('Bạn không có quyền xử lý bước này trong quy trình');
   }
 
-  if (!(await isSubmissionInApproverScope(user, file, currentStep))) {
+  if (!(await isSubmissionInApproverScope(user, file, currentStep, instance))) {
     throw new ForbiddenError('Hồ sơ này không thuộc phạm vi khoa/bộ môn/đơn vị của bạn');
   }
 
@@ -444,6 +465,11 @@ const mapInstanceToTask = (instance, workflow) => {
       isOverdue: Boolean(isOverdue),
       instanceStatus: instance.status,
       trangThai: file.trangThai,
+      assignment: assignmentStepState(instance),
+      currentAssignment: instance.currentAssignment ? {
+        userId: String(instance.currentAssignment.userId), assignedAt: instance.currentAssignment.assignedAt,
+      } : null,
+      allowedActions: ['approve', ...(currentStep?.allowReject !== false ? ['reject'] : []), ...(currentStep?.allowReturn !== false ? ['return'] : [])],
     };
   }
 
@@ -467,14 +493,31 @@ export const getPendingTasks = async (userLike) => {
     if (!currentStep) continue;
 
     const file = instance.generatedFileId;
-    if (!(await userCanHandleWorkflowStep(user, currentStep, file))) continue;
-    if (!(await isSubmissionInApproverScope(user, file, currentStep))) continue;
+    if (!(await userCanHandleWorkflowStep(user, currentStep, file, instance))) continue;
+    if (!(await isSubmissionInApproverScope(user, file, currentStep, instance))) continue;
 
     const task = mapInstanceToTask(instance, workflow);
     if (task) tasks.push(task);
   }
 
   return tasks;
+};
+
+/** Direct assignee query avoids truncating a lecturer's work behind other units. */
+export const getAssignedTasks = async (userLike, query = {}) => {
+  const user = await loadStaffUser(userLike);
+  if (!user || !['lecturer', 'academic_advisor'].includes(user.role)) throw new ForbiddenError('Chỉ giảng viên được xem việc được giao');
+  const instances = await WorkflowInstance.find({ 'currentAssignment.userId': user._id, status: { $in: ACTIVE_ASSIGNMENT_STATUSES } })
+    .populate('workflowId').populate({ path: 'generatedFileId', populate: { path: 'submittedBy', select: STAFF_SCOPE_SELECT } }).sort({ updatedAt: -1 });
+  const tasks = [];
+  for (const instance of instances) {
+    const file = instance.generatedFileId;
+    if (!file || !(await getAssignmentAccess(user, file, instance)).allowed) continue;
+    const task = mapInstanceToTask(instance, instance.workflowId);
+    if (task) tasks.push(task);
+  }
+  const { page, limit, skip } = parsePagination(query);
+  return { data: tasks.slice(skip, skip + limit), meta: buildPaginationMeta(tasks.length, page, limit) };
 };
 
 /**
@@ -930,7 +973,7 @@ const BULK_MAX_ITEMS = 50;
  */
 export const bulkProcess = async (
   user,
-  { submissionIds = [], action = 'approve', comment, signature } = {},
+  { submissionIds = [], action = 'approve', comment, signature, versions = {} } = {},
   auditContext = {},
 ) => {
   const ids = [...new Set((submissionIds || []).map((id) => String(id || '').trim()).filter(Boolean))];
@@ -952,7 +995,7 @@ export const bulkProcess = async (
   for (const id of ids) {
     try {
       if (processAction === 'reject') {
-        await reject(id, user, { comment }, auditContext);
+        await reject(id, user, { comment, ...versions[id] }, auditContext);
       } else {
         await approve(
           id,
@@ -961,6 +1004,7 @@ export const bulkProcess = async (
             comment,
             signature,
             action: processAction,
+            ...versions[id],
           },
           auditContext,
         );
@@ -986,14 +1030,15 @@ export const bulkProcess = async (
 export const approve = async (
   fileOrSubmissionId,
   user,
-  { comment, signature, action: requestedAction } = {},
+  payload = {},
   auditContext = {},
 ) => {
+  const { comment, signature, action: requestedAction } = payload;
   const instance = await resolveInstance(fileOrSubmissionId);
   const workflow = instance.workflowId || (await workflowRepository.findWorkflowById(instance.workflowId));
   if (!workflow) throw new NotFoundError('Workflow not found');
 
-  const currentStep = await assertCanHandle(workflow, instance, user);
+  const currentStep = await assertCanHandle(workflow, instance, user, payload);
 
   // Hình thức xử lý do tài khoản nội bộ chọn (approve | sign | handwritten)
   const processAction =
@@ -1117,10 +1162,11 @@ export const approve = async (
   return { instance, signature: signatureResult };
 };
 
-export const reject = async (fileOrSubmissionId, user, { comment } = {}, auditContext = {}) => {
+export const reject = async (fileOrSubmissionId, user, payload = {}, auditContext = {}) => {
+  const { comment } = payload;
   const instance = await resolveInstance(fileOrSubmissionId);
   const workflow = instance.workflowId;
-  const currentStep = await assertCanHandle(workflow, instance, user);
+  const currentStep = await assertCanHandle(workflow, instance, user, payload);
   if (currentStep.allowReject === false) {
     throw new ValidationError('Bước này không từ chối hồ sơ. Hãy trả hồ sơ kèm lý do để chỉnh sửa.');
   }
@@ -1166,7 +1212,8 @@ export const reject = async (fileOrSubmissionId, user, { comment } = {}, auditCo
   return instance;
 };
 
-export const returnToStudent = async (fileOrSubmissionId, user, { comment } = {}, auditContext = {}) => {
+export const returnToStudent = async (fileOrSubmissionId, user, payload = {}, auditContext = {}) => {
+  const { comment } = payload;
   const reason = String(comment || '').trim();
   if (reason.length < 5) {
     throw new ValidationError('Vui lòng nhập lý do trả hồ sơ (ít nhất 5 ký tự)');
@@ -1177,7 +1224,8 @@ export const returnToStudent = async (fileOrSubmissionId, user, { comment } = {}
 
   const instance = await resolveInstance(fileOrSubmissionId);
   const workflow = instance.workflowId;
-  const currentStep = await assertCanHandle(workflow, instance, user);
+  const currentStep = await assertCanHandle(workflow, instance, user, payload);
+  if (currentStep.allowReturn === false) throw new ForbiddenError('Bước này không cho phép trả hồ sơ');
   const returnToPrevious = currentStep.returnTo === 'previous' && instance.currentStepOrder > 1;
   const previousStep = returnToPrevious
     ? getCurrentStepDef(workflow, instance.currentStepOrder - 1)
@@ -1366,8 +1414,9 @@ export const cancelByStudent = async (fileOrSubmissionId, user, { reason, ipAddr
   };
 };
 
-export const getHistory = async (fileOrSubmissionId) => {
+export const getHistory = async (fileOrSubmissionId, user) => {
   const instance = await resolveInstance(fileOrSubmissionId);
+  await assertCanViewSubmission(instance.generatedFileId, user);
   return instance.steps;
 };
 
@@ -1486,6 +1535,7 @@ export const updateFormWorkflowConfig = async (formType, formId, steps) => {
   const workflowName = `Quy trình — ${loaiDon.tenDon}`;
 
   if (workflow) {
+    await assertAssignmentConfigChange(workflow, normalized);
     workflow.steps = normalized;
     workflow.name = workflowName;
     await workflow.save();

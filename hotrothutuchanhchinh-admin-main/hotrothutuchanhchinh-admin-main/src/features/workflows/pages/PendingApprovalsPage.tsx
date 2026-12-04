@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { isAxiosError } from 'axios';
 import { Button, Input, Select, Space, message, Modal } from 'antd';
 import {
   CheckOutlined,
@@ -23,7 +24,7 @@ import { useLiveRefresh } from '@/shared/hooks/useLiveRefresh';
 
 const BULK_MAX = 50;
 
-export function PendingApprovalsPage() {
+export function PendingApprovalsPage({ assignedView = false }: { assignedView?: boolean }) {
   const user = useAppSelector((state) => state.auth.user);
   const isAdmin = user?.role === ROLES.ADMIN;
   const isStaffUser = isStaff(user?.role);
@@ -31,13 +32,15 @@ export function PendingApprovalsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const isPhongAssistant = user?.role === ROLES.PHONG_ASSISTANT;
-  const [assignedOnly, setAssignedOnly] = useState(false);
-  const pageTitle = isAdmin
+  const [assignedOnly, setAssignedOnly] = useState(assignedView);
+  const pageTitle = assignedView ? 'Việc được giao' : isAdmin
     ? 'Quản lý quy trình'
     : isPhongAssistant
       ? 'Hồ sơ chờ kiểm tra'
       : 'Hồ sơ chờ ký';
-  const pageSubtitle = isAdmin
+  const pageSubtitle = assignedView
+    ? 'Các hồ sơ đang được giao cho bạn kiểm tra. Xem tài liệu, xác nhận đã kiểm tra hoặc trả hồ sơ kèm lý do.'
+    : isAdmin
     ? 'Cấu hình thứ tự các bước duyệt hồ sơ'
     : isPhongAssistant
       ? 'Kiểm tra hồ sơ. Nếu còn sai, trả về sinh viên và ghi lý do.'
@@ -92,8 +95,15 @@ export function PendingApprovalsPage() {
   const fetchPending = useCallback(async (opts?: { silent?: boolean }) => {
     if (!opts?.silent) setLoading(true);
     try {
-      const response = await workflowsApi.getPending();
-      setTasks(response.data.data);
+      if (assignedView) {
+        const response = await workflowsApi.getMyAssignments();
+        const first = response.data.data;
+        const remaining = await Promise.all(Array.from({ length: Math.max(0, first.meta.totalPages - 1) }, (_, i) => workflowsApi.getMyAssignments(i + 2)));
+        setTasks([...first.data, ...remaining.flatMap(page => page.data.data.data)]);
+      } else {
+        const response = await workflowsApi.getPending();
+        setTasks(response.data.data);
+      }
     } catch (error) {
       if (!opts?.silent) {
         message.error(getErrorMessage(error) || 'Không thể tải danh sách hồ sơ chờ duyệt');
@@ -101,7 +111,16 @@ export function PendingApprovalsPage() {
     } finally {
       if (!opts?.silent) setLoading(false);
     }
-  }, []);
+  }, [assignedView]);
+
+  const refreshAfterConflict = (error: unknown) => {
+    if (isAxiosError(error) && [403, 409].includes(error.response?.status ?? 0)) {
+      setSignModalOpen(false);
+      setSelectedTask(null);
+      setSelectedRowKeys([]);
+      void fetchPending();
+    }
+  };
 
   useEffect(() => {
     if (!isStaffUser) return;
@@ -153,6 +172,7 @@ export function PendingApprovalsPage() {
     try {
       setApproving(true);
       await workflowsApi.approve(selectedTask.submissionId, {
+        ...selectedTask.assignment,
         action: payload.action,
         comment: payload.comment,
         signature: payload.signature,
@@ -169,6 +189,7 @@ export function PendingApprovalsPage() {
       fetchPending();
     } catch (error) {
       message.error(getErrorMessage(error) || 'Duyệt / ký số thất bại');
+      refreshAfterConflict(error);
     } finally {
       setApproving(false);
     }
@@ -205,23 +226,26 @@ export function PendingApprovalsPage() {
     });
     if (!comment) return;
     try {
-      await workflowsApi.returnToStudent(fileId, { comment });
+      await workflowsApi.returnToStudent(fileId, { comment, ...task?.assignment });
       message.success(task?.returnTo === 'previous' ? 'Đã trả về bước trước' : 'Đã trả hồ sơ cho sinh viên');
       fetchPending();
     } catch (error) {
       message.error(getErrorMessage(error) || 'Trả hồ sơ thất bại');
+      refreshAfterConflict(error);
     }
   };
 
   const handleReject = async (fileId: string) => {
+    const task = tasks.find(item => item.submissionId === fileId);
     const comment = await promptComment('Xác nhận từ chối hồ sơ');
     if (comment === null) return;
     try {
-      await workflowsApi.reject(fileId, { comment: comment || undefined });
+      await workflowsApi.reject(fileId, { comment: comment || undefined, ...task?.assignment });
       message.warning('Đã từ chối hồ sơ');
       fetchPending();
     } catch (error) {
       message.error(getErrorMessage(error) || 'Từ chối hồ sơ thất bại');
+      refreshAfterConflict(error);
     }
   };
 
@@ -282,6 +306,7 @@ export function PendingApprovalsPage() {
 
       const res = await workflowsApi.bulkProcess({
         submissionIds: ids,
+        versions: Object.fromEntries(selectedTasks.map(task => [task.submissionId, task.assignment])),
         action: payload.action,
         comment: payload.comment,
         signature: payload.signature,
@@ -332,7 +357,7 @@ export function PendingApprovalsPage() {
       {isStaffUser ? (
         <>
           <div className="flex flex-wrap gap-2 items-center">
-            {canReceiveAssignments && (
+            {canReceiveAssignments && !assignedView && (
               <Select
                 aria-label="Phạm vi hồ sơ"
                 value={assignedOnly ? 'assigned' : 'all'}

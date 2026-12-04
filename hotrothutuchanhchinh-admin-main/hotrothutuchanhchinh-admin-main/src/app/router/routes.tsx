@@ -122,6 +122,10 @@ export const router = createBrowserRouter([
         element: withSuspense(adminOnly(<LecturerAssignmentsPage />)),
       },
       {
+        path: 'workflows/my-assignments',
+        element: withSuspense(guarded('/workflows/my-assignments', <PendingApprovalsPage assignedView />)),
+      },
+      {
         path: 'workflows/processed',
         element: withSuspense(guarded('/workflows/processed', <ProcessedApprovalsPage />)),
       },

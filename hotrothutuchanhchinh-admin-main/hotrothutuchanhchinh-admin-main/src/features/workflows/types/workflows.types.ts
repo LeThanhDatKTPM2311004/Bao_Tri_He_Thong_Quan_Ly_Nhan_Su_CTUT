@@ -67,6 +67,8 @@ export interface ApproverRoleOption {
 }
 
 export interface PendingTask {
+  assignment?: { stepOccurrenceId: string; version: number };
+  allowedActions?: ('approve' | 'reject' | 'return')[];
   _id: string;
   submissionId: string;
   submissionCode: string;
@@ -134,6 +136,8 @@ export interface SignaturePlacement {
 }
 
 export interface WorkflowAction {
+  stepOccurrenceId?: string;
+  version?: number;
   /** approve = duyệt thường; sign = ký số; handwritten = ký tay */
   action?: StaffProcessMode;
   comment?: string;

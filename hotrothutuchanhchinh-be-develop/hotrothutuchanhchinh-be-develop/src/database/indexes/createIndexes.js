@@ -7,6 +7,7 @@ import SinhVien from '../../modules/organization/models/sinhVien.model.js';
 import GiangVien from '../../modules/organization/models/giangVien.model.js';
 import Quyen from '../../modules/organization/models/quyen.model.js';
 import GiangVienQuyen from '../../modules/organization/models/giangVienQuyen.model.js';
+import { WorkflowInstance } from '../../modules/workflows/workflow.model.js';
 
 export const createIndexes = async () => {
   await User.syncIndexes();
@@ -18,4 +19,5 @@ export const createIndexes = async () => {
   await GiangVien.syncIndexes();
   await Quyen.syncIndexes();
   await GiangVienQuyen.syncIndexes();
+  await WorkflowInstance.collection.createIndex({ 'currentAssignment.userId': 1, status: 1, updatedAt: -1 });
 };

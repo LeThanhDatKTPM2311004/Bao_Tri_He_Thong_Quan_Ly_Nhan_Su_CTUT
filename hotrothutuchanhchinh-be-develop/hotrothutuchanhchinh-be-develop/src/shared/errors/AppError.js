@@ -32,3 +32,9 @@ export class NotFoundError extends AppError {
     super(message, 404, 'NOT_FOUND');
   }
 }
+
+export class ConflictError extends AppError {
+  constructor(message = 'Hồ sơ đã thay đổi. Vui lòng tải lại trước khi tiếp tục.') {
+    super(message, 409, 'CONFLICT');
+  }
+}

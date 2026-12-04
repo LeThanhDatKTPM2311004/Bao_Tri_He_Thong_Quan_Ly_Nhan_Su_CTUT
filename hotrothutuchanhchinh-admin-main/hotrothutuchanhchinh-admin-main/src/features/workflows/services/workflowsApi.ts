@@ -1,6 +1,6 @@
 import { axiosInstance } from '@/services/api/axiosInstance';
 import { API_ENDPOINTS } from '@/shared/constants/apiEndpoints';
-import type { ApiResponse } from '@/shared/types/api.types';
+import type { ApiResponse, PaginatedResponse } from '@/shared/types/api.types';
 import type {
   ApproverRoleOption,
   FormWorkflowConfigResponse,
@@ -48,6 +48,11 @@ export const workflowsApi = {
 
   getPending: () =>
     axiosInstance.get<ApiResponse<PendingTask[]>>(`${API_ENDPOINTS.WORKFLOWS}/pending`),
+
+  getMyAssignments: (page = 1) =>
+    axiosInstance.get<ApiResponse<Pick<PaginatedResponse<PendingTask>, 'data' | 'meta'>>>(
+      `${API_ENDPOINTS.WORKFLOWS}/assignments/mine`, { params: { page, limit: 100 } },
+    ),
 
   getProcessed: () =>
     axiosInstance.get<ApiResponse<ProcessedTask[]>>(`${API_ENDPOINTS.WORKFLOWS}/processed`),
@@ -99,6 +104,7 @@ export const workflowsApi = {
   /** Duyệt / ký / từ chối hàng loạt (tối đa 50) */
   bulkProcess: (data: {
     submissionIds: string[];
+    versions?: Record<string, { stepOccurrenceId: string; version: number } | undefined>;
     action: StaffProcessMode | 'reject';
     comment?: string;
     signature?: WorkflowAction['signature'];

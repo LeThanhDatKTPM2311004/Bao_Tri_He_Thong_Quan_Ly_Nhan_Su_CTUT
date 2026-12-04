@@ -4,6 +4,7 @@ import { Workflow, WorkflowInstance } from './workflow.model.js';
 import Lop from '../organization/models/lop.model.js';
 import SinhVien from '../organization/models/sinhVien.model.js';
 import User from '../users/user.model.js';
+import { getAssignmentAccess } from './assignmentAccess.js';
 
 /** Vai trò duyệt toàn trường — không lọc theo khoa hồ sơ */
 const SCHOOL_WIDE_ROLES = new Set([
@@ -166,8 +167,12 @@ export const isAdvisorOfSubmissionClass = async (user, file) => {
  * - Hoặc bước CVHT và user là cố vấn lớp của hồ sơ (dù role đang là trưởng khoa…)
  * - Phòng / trung tâm: khớp đúng đơn vị đã cấu hình trên bước
  */
-export const userCanHandleWorkflowStep = async (user, stepOrRole, file) => {
+export const userCanHandleWorkflowStep = async (user, stepOrRole, file, instance = null) => {
   if (!user?.role || !stepOrRole) return false;
+  if (user.role !== ROLES.ADMIN && file) {
+    const assignment = await getAssignmentAccess(user, file, instance);
+    if (assignment.active) return assignment.allowed;
+  }
 
   // Trợ lý khoa / trung tâm chỉ theo dõi. Trợ lý phòng xử lý đúng bước được giao trong phòng mình.
   if (isAssistantRole(user.role)) {
@@ -206,9 +211,10 @@ export const userCanHandleWorkflowStep = async (user, stepOrRole, file) => {
  *
  * @param {object} [step] — nếu có assigneeDepartment thì lọc đúng đơn vị bước đó
  */
-export const isSubmissionInApproverScope = async (user, file, step = null) => {
+export const isSubmissionInApproverScope = async (user, file, step = null, instance = null) => {
   if (!user?.role || !file) return false;
   if (user.role === ROLES.ADMIN) return true;
+  if ((await getAssignmentAccess(user, file, instance)).allowed) return true;
 
   if (isWorkflowOfficeUnitRole(user.role) && !isAssistantRole(user.role)) {
     if (step && isWorkflowOfficeUnitRole(step.role)) {

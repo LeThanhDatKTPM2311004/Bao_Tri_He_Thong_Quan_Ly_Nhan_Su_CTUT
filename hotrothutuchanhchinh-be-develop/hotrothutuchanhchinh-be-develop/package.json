@@ -7,6 +7,8 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
+    "test:assignments": "node scripts/test-assignments.mjs",
+    "seed:assignments-demo": "node scripts/seedLocalAssignmentsDemo.mjs",
     "seed": "node src/database/seeders/index.js",
     "db:reset": "node src/database/scripts/resetDatabase.js",
     "db:handover-clean": "node src/database/scripts/handoverClean.js",

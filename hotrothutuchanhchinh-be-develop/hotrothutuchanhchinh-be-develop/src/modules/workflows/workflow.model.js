@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { randomUUID } from 'node:crypto';
 
 const workflowStepSchema = new mongoose.Schema(
   {
@@ -20,6 +21,7 @@ const workflowStepSchema = new mongoose.Schema(
     allowSign: { type: Boolean, default: true },
     /** true = bắt buộc ký số hoặc ký tay mới được chuyển bước */
     requiresSignature: { type: Boolean, default: false },
+    allowAssignment: { type: Boolean, default: false },
     /** student = trả hồ sơ cho sinh viên; previous = trả về bước ngay trước */
     returnTo: { type: String, enum: ['student', 'previous'], default: 'student' },
     /** Số ngày tối đa để xử lý bước này (trống / 0 = không giới hạn) */
@@ -68,9 +70,52 @@ const workflowInstanceSchema = new mongoose.Schema(
     ],
     startedAt: Date,
     completedAt: Date,
+    stepOccurrenceId: { type: String, default: null },
+    assignmentVersion: { type: Number, default: 0 },
+    currentAssignment: {
+      type: new mongoose.Schema({
+        userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+        giangVienId: { type: mongoose.Schema.Types.ObjectId, ref: 'GiangVien', required: true },
+        stepOccurrenceId: { type: String, required: true },
+        assignedAt: { type: Date, required: true },
+        assignedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+      }, { _id: false }),
+      default: null,
+    },
+    assignmentHistory: [{
+      action: { type: String, enum: ['assigned', 'reassigned', 'revoked'] },
+      actorUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+      previousUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+      nextUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+      previousGiangVienId: { type: mongoose.Schema.Types.ObjectId, ref: 'GiangVien', default: null },
+      nextGiangVienId: { type: mongoose.Schema.Types.ObjectId, ref: 'GiangVien', default: null },
+      stepOccurrenceId: String,
+      reason: String,
+      createdAt: Date,
+    }],
   },
-  { timestamps: true },
+  { timestamps: true, optimisticConcurrency: true },
 );
+
+// Raw legacy/demo inserts may not have a version key yet. Their first save must
+// still compare-and-swap instead of overwriting a concurrent assignment.
+workflowInstanceSchema.post('init', (doc) => {
+  doc.$locals.legacyVersion = doc.__v == null;
+});
+workflowInstanceSchema.pre('save', function () {
+  if (this.$locals.legacyVersion) this.$where = { ...this.$where, __v: { $exists: false } };
+  if (!this.isNew && (this.isModified('currentStepOrder') || this.isModified('currentStepEnteredAt')
+    || this.isModified('status') && ['completed', 'rejected', 'cancelled'].includes(this.status))) {
+    this.currentAssignment = null;
+    this.assignmentVersion = (this.assignmentVersion || 0) + 1;
+    this.stepOccurrenceId = randomUUID();
+  }
+});
+workflowInstanceSchema.post('save', (doc) => {
+  if (doc.$locals.legacyVersion && doc.$where) delete doc.$where.__v;
+  doc.$locals.legacyVersion = false;
+});
+workflowInstanceSchema.index({ 'currentAssignment.userId': 1, status: 1, updatedAt: -1 });
 
 export const Workflow = mongoose.model('Workflow', workflowSchema);
 export const WorkflowInstance = mongoose.model('WorkflowInstance', workflowInstanceSchema);

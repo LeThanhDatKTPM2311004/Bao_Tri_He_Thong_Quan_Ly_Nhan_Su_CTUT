@@ -104,6 +104,6 @@ export const returnToStudent = async (req, res) => {
 };
 
 export const getHistory = async (req, res) => {
-  const history = await workflowService.getHistory(req.params.fileId);
+  const history = await workflowService.getHistory(req.params.fileId, req.user);
   return successResponse(res, history);
 };

@@ -79,6 +79,7 @@ export const signSubmission = async (fileOrSubmissionId, user, payload = {}) => 
   if (!currentStep) {
     throw new ValidationError('Không xác định được bước quy trình hiện tại');
   }
+  if (currentStep.allowSign === false) throw new ForbiddenError('Bước kiểm tra này không cho phép ký lên hồ sơ');
 
   const staff = await loadStaffUser(user);
   if (!staff) {

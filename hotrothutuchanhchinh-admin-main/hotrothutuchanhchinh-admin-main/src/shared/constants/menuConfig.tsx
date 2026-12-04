@@ -92,6 +92,9 @@ export function getSidebarMenuItems(role?: Role | string): SidebarMenuItem[] {
   if (isStaff(r)) {
     return [
       { key: '/dashboard', icon: <DashboardOutlined />, label: 'Tổng quan' },
+      ...(r === ROLES.LECTURER || r === ROLES.ACADEMIC_ADVISOR
+        ? [{ key: '/workflows/my-assignments', icon: <SolutionOutlined />, label: 'Việc được giao' }]
+        : []),
       ...(BULK_FORM_IMPORT_ENABLED ? [bulkImportMenuItem] : []),
       { key: '/workflows/pending', icon: <PartitionOutlined />, label: pendingLabel(r) },
       { key: '/workflows/processed', icon: <CheckCircleOutlined />, label: 'Hồ sơ đã ký / đã xử lý' },
@@ -122,6 +125,9 @@ export const ASSISTANT_ONLY_PATHS = ['/workflows/assistant-monitor', '/reports/a
 
 export function canAccessPath(path: string, role?: string): boolean {
   if (!role) return path === '/dashboard';
+  if (path.startsWith('/workflows/my-assignments')) {
+    return role === ROLES.LECTURER || role === ROLES.ACADEMIC_ADVISOR;
+  }
 
   // Nhập đơn Excel: admin + cán bộ (không gồm trợ lý / sinh viên)
   if (path.startsWith('/forms/bulk-import')) {
